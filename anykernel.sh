@@ -4,17 +4,14 @@
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=Kinesis Kernel by Clarencelol
+kernel.string=Spiteful Kernel by @vbajs
 do.devicecheck=1
 do.modules=0
 do.systemless=1
 do.cleanup=1
 do.cleanuponabort=0
-device.name1=miatoll
-device.name2=curtana
-device.name3=excalibur
-device.name4=gram
-device.name5=joyeuse
+device.name1=sweet
+device.name2=sweetin
 supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=
@@ -23,52 +20,45 @@ supported.vendorpatchlevels=
 ### AnyKernel install
 # boot shell variables
 block=/dev/block/bootdevice/by-name/boot
-is_slot_device=auto
+is_slot_device=0
 ramdisk_compression=auto
 patch_vbmeta_flag=auto
 
 # import functions/variables and setup patching
 . tools/ak3-core.sh
 
+choose() {
+    # note from chainfire @xda-developers: getevent behaves weird when piped, and busybox grep likes that even less than toolbox/toybox grep
+    while true; do
+        /system/bin/getevent -lc 1 2>&1 | /system/bin/grep VOLUME | /system/bin/grep " DOWN" > $INSTALLER/events
+        if (`cat $INSTALLER/events 2>/dev/null | /system/bin/grep VOLUME >/dev/null`); then
+            break
+        fi
+    done
+
+    if (`cat $INSTALLER/events 2>/dev/null | /system/bin/grep VOLUMEUP >/dev/null`); then
+        return 0
+    else
+        return 1
+    fi
+}
+
 # Archive and kernel image definitions
 ARCHIVE="$AKHOME/Image.7z"
 EXTRACT_DIR="$AKHOME/tmp_kernel"
-KERNEL_NONKSU="Image-nonksu"
-KERNEL_KSU="Image-ksu"
-KERNEL_SUSFS="Image-susfs"
+KERNEL_NONKSU="Image"
+KERNEL_RKSU="rksu-Image"
+KERNEL_KSUN="ksun-Image"
 
 # Dummy files
 DUMMY_NONKSU="$AKHOME/NONKSU"
-DUMMY_KSU="$AKHOME/KSU"
-DUMMY_SUSFS="$AKHOME/SUSFS"
+DUMMY_RKSU="$AKHOME/RKSU"
+DUMMY_KSUN="$AKHOME/KSUN"
 
 SELECTED_KERNEL=""
 
 # ================================================
-# Step 1: SHA256 Verification
-# ================================================
-ui_print "==============================================="
-ui_print "         VERIFYING KERNEL ARCHIVE (HASH)"
-ui_print "==============================================="
-
-EXPECTED_HASH="ec3e1a48a99a7b089bb1e268aec8f3ac5a800dd13f1ac93bfd71bc69e571093e"
-
-if [ ! -f "$ARCHIVE" ]; then
-  ui_print "ERROR: Kernel archive not found!"
-  exit 1
-fi
-
-ACTUAL_HASH=$(sha256sum "$ARCHIVE" | awk '{print $1}')
-if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
-  ui_print "ERROR: SHA256 checksum mismatch!"
-  ui_print "EXPECTED: $EXPECTED_HASH"
-  ui_print "ACTUAL:   $ACTUAL_HASH"
-  exit 1
-fi
-ui_print "PASS: SHA256 verification successful"
-
-# ================================================
-# Step 2: Extract Archive
+# Step 1: Extract Archive
 # ================================================
 ui_print "==============================================="
 ui_print "          EXTRACTING KERNEL ARCHIVE"
@@ -84,7 +74,17 @@ ui_print "[====================] 100%"
 ui_print "DONE: Extraction complete"
 
 # ================================================
-# Step 3: Dummy File Detection
+# Force NONKSU when Magisk is detected
+# ================================================
+if [ -f /data/adb/magisk/magisk ]; then
+	ui_print "WARNING: Magisk found! Creating NONKSU trigger"
+	ui_print "IT IS NOT RECOMMENDED TO HAVE KSU AND MAGISK AT THE SAME TIME!!"
+	ui_print "If you want KSU, please uninstall Magisk completely, and then reflash kernel zip."
+	touch $AKHOME/NONKSU
+fi
+
+# ================================================
+# Step 2: Dummy File Detection
 # ================================================
 ui_print "==============================================="
 ui_print "             DETECTING KERNEL TYPE"
@@ -100,19 +100,19 @@ if [ "$count" -gt 1 ]; then
   rm -rf "$EXTRACT_DIR"
   exit 1
 elif [ "$count" -eq 1 ]; then
-  if [ -f "$DUMMY_KSU" ]; then
-    ui_print "TRIGGER DETECTED: KSU -> Using $KERNEL_KSU"
-    SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_KSU"
-  elif [ -f "$DUMMY_SUSFS" ]; then
-    ui_print "TRIGGER DETECTED: SUSFS -> Using $KERNEL_SUSFS"
-    SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_SUSFS"
+  if [ -f "$DUMMY_RKSU" ]; then
+    ui_print "TRIGGER DETECTED: RissuKSU -> Using $KERNEL_RKSU"
+    SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_RKSU"
+  elif [ -f "$DUMMY_KSUN" ]; then
+    ui_print "TRIGGER DETECTED: KernelSU-Next -> Using $KERNEL_KSUN"
+    SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_KSUN"
   else
     ui_print "TRIGGER DETECTED: NONKSU -> Using $KERNEL_NONKSU"
     SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_NONKSU"
   fi
 else
   # ================================================
-  # Step 4: Volume Key Selector
+  # Step 3: Volume Key Selector
   # ================================================
   ui_print "==============================================="
   ui_print "         VOLUME KEY SELECTION MODE"
@@ -120,12 +120,13 @@ else
 
   selection=1
   ui_print " "
+  ui_print "Select Image to flash"
   ui_print "USE VOLUME + TO CYCLE, VOLUME - TO SELECT"
   ui_print "TIMEOUT: 10 SECONDS"
   ui_print " "
-  ui_print "1. KINESIS NON-KSU (DEFAULT)"
-  ui_print "2. KINESIS KSU"
-  ui_print "3. KINESIS SUSFS"
+  ui_print "1. NON-KSU (DEFAULT)"
+  ui_print "2. RissuKSU"
+  ui_print "3. KenelSU-Next + SUSFS 1.5.12"
   ui_print " "
   ui_print "CURRENT SELECTION: NON-KSU"
 
@@ -148,8 +149,8 @@ else
       selection=$(((selection % 3) + 1))
       case $selection in
       1) ui_print "CURRENT SELECTION: NON-KSU" ;;
-      2) ui_print "CURRENT SELECTION: KSU" ;;
-      3) ui_print "CURRENT SELECTION: SUSFS" ;;
+      2) ui_print "CURRENT SELECTION: RissuKSU" ;;
+      3) ui_print "CURRENT SELECTION: KernelSU-Next + SUSFS 1.5.12" ;;
       esac
       start_time=$(date +%s)
       sleep 0.5
@@ -161,12 +162,12 @@ else
         SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_NONKSU"
         ;;
       2)
-        ui_print "SELECTED: KSU"
-        SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_KSU"
+        ui_print "SELECTED: RissuKSU"
+        SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_RKSU"
         ;;
       3)
-        ui_print "SELECTED: SUSFS"
-        SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_SUSFS"
+        ui_print "SELECTED: KernelSU-Next + SUSFS 1.5.12"
+        SELECTED_KERNEL="$EXTRACT_DIR/$KERNEL_KSUN"
         ;;
       esac
       break
@@ -176,7 +177,7 @@ else
 fi
 
 # ================================================
-# Step 5: Compress Selected Kernel
+# Step 4: Compress Selected Kernel
 # ================================================
 ui_print "==============================================="
 ui_print "        COMPRESSING SELECTED KERNEL"
@@ -201,15 +202,39 @@ ui_print "==============================================="
 
 rm -rf "$EXTRACT_DIR"
 
+if [ -z $BPF ]; then
+	FUNCTION=choose
+	ui_print "==============================================="
+	ui_print "           BPF UNAME SPOOFING (A15+)"
+	ui_print "==============================================="
+	ui_print "Should bpf uname spoofing be disabled?"
+	ui_print "Choose Yes (Vol Up) if you're experiencing bootloop after flashing"
+	ui_print "(flash this zip again after booting into recovery again)"
+	ui_print ""
+	ui_print "+ Volume Up = Yes, disable it"
+	ui_print "- Volume Down = No, keep it enabled (recommended)"
+	if $FUNCTION; then
+		BPF=true
+		ui_print "SELECTED: Disabling bpf uname spoofing"
+	else
+		BPF=false
+		ui_print "SELECTED: Keeping bpf uname spoofing enabled"
+	fi
+fi
+
+
 ## boot files attributes
 boot_attributes() {
   set_perm_recursive 0 0 755 644 $ramdisk/*
   set_perm_recursive 0 0 750 750 $ramdisk/init* $ramdisk/sbin
 }
 
-## AnyKernel boot install
-split_boot
+# boot install
+dump_boot; # use split_boot to skip ramdisk unpack, e.g. for devices with init_boot ramdisk
 
-flash_boot
-flash_dtbo
+if $BPF; then
+	patch_cmdline "android.legacy_ebpf" "android.legacy_ebpf=1"
+fi
+
+write_boot; # use flash_boot to skip ramdisk repack, e.g. for devices with init_boot ramdisk
 ## end boot install
